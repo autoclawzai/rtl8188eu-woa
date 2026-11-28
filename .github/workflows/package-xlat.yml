@@ -1,0 +1,44 @@
+name: package-xlat
+# Signs the statically translated ARM64 driver (input: release asset rtwlanu_arm64.sys on tag xlat-input).
+on:
+  workflow_dispatch:
+jobs:
+  package:
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch translated sys
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          gh release download xlat-input --pattern rtwlanu_arm64.sys --dir pkg --repo $env:GITHUB_REPOSITORY
+          Rename-Item pkg\rtwlanu_arm64.sys rtwlanu.sys
+          Copy-Item tools\xlat\pkg\rtwlanu.inf pkg\
+      - name: Stamp, catalog, test-sign
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $PWD "pkg"; $inf = Join-Path $pkg "rtwlanu.inf"
+          $bin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory | Where-Object { $_.Name -like '10.*' } | Sort-Object Name -Descending | Select-Object -First 1
+          $stamp = @("x86","x64") | ForEach-Object { Join-Path $bin.FullName "$_\stampinf.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          & $stamp -f $inf -d "*" -a arm64 -v "*" -k 1.33
+          (Get-Content $inf -Raw).Replace('$KMDFVERSION$','1.33') | Set-Content $inf -Encoding ASCII
+          $i2c = @("x86","x64") | ForEach-Object { Join-Path $bin.FullName "$_\Inf2Cat.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $ok = $false
+          foreach ($os in "10_NI_ARM64","10_VB_ARM64","10_RS5_ARM64") { & $i2c /driver:$pkg /os:$os /verbose; if ($LASTEXITCODE -eq 0) { $ok = $true; break } }
+          if (-not $ok) { exit 1 }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=rtl8188eu-woa Test" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(3)
+          Export-Certificate -Cert $cert -FilePath (Join-Path $pkg "rtl8188eu-test.cer") | Out-Null
+          $signtool = Join-Path $bin.FullName "x64\signtool.exe"
+          foreach ($f in "rtwlanu.cat","rtwlanu.sys") { & $signtool sign /fd sha256 /sha1 $cert.Thumbprint /s My (Join-Path $pkg $f); if ($LASTEXITCODE -ne 0) { exit 1 } }
+      - name: Publish release xlat-latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Compress-Archive -Path pkg\* -DestinationPath rtwlanu-xlat-dist.zip -Force
+          gh release delete xlat-latest --yes --cleanup-tag --repo $env:GITHUB_REPOSITORY 2>$null
+          gh release create xlat-latest rtwlanu-xlat-dist.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "xlat latest" --notes "translated driver package"

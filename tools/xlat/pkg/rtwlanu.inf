@@ -1,0 +1,69 @@
+; rtwlanu.inf - ARM64 package for the statically translated Realtek WDI driver (xlat experiment), TP-Link TL-WN722N v3
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %ManufacturerName%
+CatalogFile = rtwlanu.cat
+DriverVer   = 11/28/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+rtwlanu.sys = 1
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc% = Install.ndi, USB\VID_2357&PID_010C
+
+[Install.ndi.NT]
+CopyFiles       = Drivers_Dir
+Characteristics = 0x84
+BusType         = 15
+AddReg          = Install.reg
+*IfType            = 71
+*MediaType         = 16
+*PhysicalMediaType = 9
+
+[Drivers_Dir]
+rtwlanu.sys
+
+[Install.ndi.NT.Services]
+AddService = rtwlanu, 0x00000002, Service_Install
+
+[Service_Install]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\rtwlanu.sys
+
+[Install.ndi.NT.Wdf]
+KmdfService = rtwlanu, Wdf_Install
+
+[Wdf_Install]
+KmdfLibraryVersion = $KMDFVERSION$
+
+[Install.reg]
+HKR, Ndi,            Service,    0, "rtwlanu"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "wlan,ethernet,vwifi"
+HKR, NetworkInterface, *IfConnectorPresent, 0x00010001, 1
+HKR, NetworkInterface, *ConnectionType,     0x00010001, 1
+HKR, NetworkInterface, *DirectionType,      0x00010001, 0
+HKR, NetworkInterface, *AccessType,         0x00010001, 2
+HKR, NetworkInterface, *HardwareLoopback,   0x00010001, 0
+HKR, , NumberOfNetworkInterfaces, 0x00010001, 5
+
+[Strings]
+ManufacturerName = "rtl8188eu-port"
+DiskName         = "rtwlanu xlat install disk"
+DeviceDesc       = "RTL8188EUS 802.11n USB Wireless Adapter (xlat test)"
+ServiceDesc      = "rtwlanu translated test driver"

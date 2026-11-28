@@ -13,11 +13,22 @@ IAT={}
 for _d in pe.DIRECTORY_ENTRY_IMPORT:
     for _i in _d.imports: IAT[_i.address]=(_d.dll.decode().split('.')[0].lower()+'_'+(_i.name.decode() if _i.name else 'ord%d'%_i.ordinal))
 _t=[x for x in pe.sections if x.Name.startswith(b'.text')][0]
+CODE=[(IB+x.VirtualAddress,IB+x.VirtualAddress+x.Misc_VirtualSize) for x in pe.sections if x.Characteristics&0x20]
+DATASEC=[(x.Name.rstrip(b'\0').decode().strip('.').lower(),IB+x.VirtualAddress,x.Misc_VirtualSize) for x in pe.sections if x.Name.rstrip(b'\0') in(b'.rdata',b'.data',b'.text',b'PAGE',b'INIT')]
 class _R:
-    def __contains__(self,v): return IB+_t.VirtualAddress<=v<IB+_t.VirtualAddress+_t.Misc_VirtualSize
+    def __contains__(self,v): return any(a<=v<b for a,b in CODE)
 FSTART=_R()
+IATNAME={}
+for _d in pe.DIRECTORY_ENTRY_IMPORT:
+    for _i in _d.imports: IATNAME[_i.address]=(_i.name.decode() if _i.name else None)
 ENTRY=set(); ENTRYUSED=set()
 STATS={'call_int':0,'call_imp':0,'call_ind':0,'tail':0}
+def _cfg_dispatch(ta):
+    # CFG dispatch slot: initial value points at a stub that is exactly 'jmp rax' (target passed in rax)
+    try:
+        v=struct.unpack_from('<Q',d,ta-IB)[0]
+        return v in FSTART and bytes(d[v-IB:v-IB+2])==b'\xff\xe0'
+    except Exception: return False
 class Unsup(Exception): pass
 CUR=[None]
 R8={'al':'rax','cl':'rcx','dl':'rdx','bl':'rbx','spl':'rsp','bpl':'rbp','sil':'rsi','dil':'rdi'}
@@ -47,6 +58,9 @@ def cond(cc,kind):
         if cc=='be': return 'eq'
         if cc=='a': return 'ne'
         if cc=='ae': return 'al'
+    if kind=='ovf':
+        if cc in('o','b'): return 'ne'
+        if cc in('no','ae'): return 'eq'
     if kind=='zs':
         if cc in('e','ne','s','ns'): return SUBC[cc]
     if kind=='bt':
@@ -70,7 +84,12 @@ def addr(op):
     if m.segment!=0: raise Unsup('mem seg')
     out=[]
     if m.base==X86_REG_RIP:
-        return movimm('x16',CUR[0].address+CUR[0].size+m.disp,8)
+        ta=CUR[0].address+CUR[0].size+m.disp
+        if ta in IATNAME and IATNAME[ta]: return ['adrp x16, __imp_%s'%IATNAME[ta],'add x16, x16, :lo12:__imp_%s'%IATNAME[ta]]
+        for nm,a0,sz0 in DATASEC:
+            if a0<=ta<a0+sz0: return ['adrp x16, G_%s_%d+%d'%(nm,(ta-a0)>>16,(ta-a0)&0xffff),'add x16, x16, :lo12:G_%s_%d+%d'%(nm,(ta-a0)>>16,(ta-a0)&0xffff)]
+        if IB<=ta<IB+0x1000: return ['adrp x16, __ImageBase+%d'%(ta-IB),'add x16, x16, :lo12:__ImageBase+%d'%(ta-IB)]
+        raise Unsup('riprel target')
     out+=movimm('x16',m.disp,8)
     if m.base: out.append('add x16, x16, %s'%reg(md.reg_name(m.base),8))
     if m.index:
@@ -200,7 +219,7 @@ def translate_code(code,base):
         if m=='nop' or m.startswith('nop') or m=='int3': continue
         if m=='xchg' and ops[0].type==X86_OP_MEM and ops[0].size in(4,8):
             lockp=True
-        if m=='ret' and not ops: out+=['ldr x16, [x4], #8','br x16']; continue
+        if m=='ret' and (not ops or ops[0].imm==0): out+=['ldr x16, [x4], #8','br x16']; continue
         if m=='push' and ops[0].type==X86_OP_REG and ops[0].size==8: out.append('str %s, [x4, #-8]!'%reg(md.reg_name(ops[0].reg),8)); continue
         if m=='pop' and ops[0].type==X86_OP_REG and ops[0].size==8: out.append('ldr %s, [x4], #8'%reg(md.reg_name(ops[0].reg),8)); continue
         if m=='call':
@@ -209,6 +228,8 @@ def translate_code(code,base):
             if o.type==X86_OP_IMM and o.imm in FSTART: out+=push+['b F%x'%(o.imm-IB)]; STATS['call_int']+=1
             elif o.type==X86_OP_MEM and o.mem.base==X86_REG_RIP and (i.address+i.size+o.mem.disp) in IAT:
                 out+=push+['b imp_%s'%IAT[i.address+i.size+o.mem.disp]]; STATS['call_imp']+=1
+            elif o.type==X86_OP_MEM and o.mem.base==X86_REG_RIP and _cfg_dispatch(i.address+i.size+o.mem.disp):
+                out+=['mov x17, x0']+push+['b __indirect_x17']; STATS['call_cfg']=STATS.get('call_cfg',0)+1
             elif o.type in(X86_OP_REG,X86_OP_MEM):
                 p,v=rd(o,8,'x17'); out+=p+['mov x17, %s'%v]+push+['b __indirect_x17']; STATS['call_ind']+=1
             else: raise Unsup('call target')
@@ -227,6 +248,9 @@ def translate_code(code,base):
             else:
                 c=cond(m[1:],kind)
                 if c=='al': out.append('b '+tgt)
+                elif ops[0].imm not in addrs:
+                    INV={'eq':'ne','ne':'eq','hs':'lo','lo':'hs','hi':'ls','ls':'hi','ge':'lt','lt':'ge','gt':'le','le':'gt','mi':'pl','pl':'mi','vs':'vc','vc':'vs'}
+                    sk='SK%x'%i.address; out+=['b.%s %s'%(INV[c],sk),'b '+tgt,sk+':']
                 else: out.append('b.%s %s'%(c,tgt))
             continue
         sz=ops[0].size if ops else 0
@@ -242,7 +266,7 @@ def translate_code(code,base):
             else:
                 p,v=rd(ops[1],sz,'x17'); out+=p; out+=wr(ops[0],sz,v if ops[1].type!=X86_OP_REG or sz in(1,2) else v)
         elif m=='lea' and ops[1].type==X86_OP_MEM and ops[1].mem.base==X86_REG_RIP and sz==8 and (i.address+i.size+ops[1].mem.disp) in ENTRY:
-            out.append('adr %s, ent_F%x'%(reg(md.reg_name(ops[0].reg),8),i.address+i.size+ops[1].mem.disp-IB)); ENTRYUSED.add(i.address+i.size+ops[1].mem.disp-IB)
+            rr=reg(md.reg_name(ops[0].reg),8); en='ent_F%x'%(i.address+i.size+ops[1].mem.disp-IB); out+=['adrp %s, %s'%(rr,en),'add %s, %s, :lo12:%s'%(rr,rr,en)]; ENTRYUSED.add(i.address+i.size+ops[1].mem.disp-IB)
         elif m=='lea':
             d0=reg(md.reg_name(ops[0].reg),sz); out+=addr(ops[1]); out.append('mov %s, %s'%(d0,'x16' if sz==8 else 'w16'))
         elif m=='movzx':
@@ -279,10 +303,12 @@ def translate_code(code,base):
             d0=reg(md.reg_name(ops[0].reg),sz); out.append('negs %s, %s'%(d0,d0)); kind='sub'
         elif m=='imul' and len(ops)>=2 and ops[0].type==X86_OP_REG and sz in(4,8):
             d0=reg(md.reg_name(ops[0].reg),sz)
-            if len(ops)==2: p,sx=rd(ops[1],sz,'x17'); out+=p; out.append('mul %s, %s, %s'%(d0,d0,sx))
+            if len(ops)==2: p,sx=rd(ops[1],sz,'x17'); out+=p; ra,rb=d0,sx
             else:
-                p,sx=rd(ops[1],sz,'x17'); q,sy=rd(ops[2],sz,'x21'); out+=p+q; out.append('mul %s, %s, %s'%(d0,sx,sy))
-            kind=None
+                p,sx=rd(ops[1],sz,'x17'); q,sy=rd(ops[2],sz,'x21'); out+=p+q; ra,rb=sx,sy
+            if sz==8: out+=['smulh x16, %s, %s'%(ra,rb),'mul %s, %s, %s'%(d0,ra,rb),'cmp x16, %s, asr #63'%d0]
+            else: out+=['smull x16, %s, %s'%(ra,rb),'mov %s, w16'%d0,'cmp x16, w16, sxtw']
+            kind='ovf'
         elif m.startswith('cmov') and ops[0].type==X86_OP_REG and sz in(4,8):
             d0=reg(md.reg_name(ops[0].reg),sz); p,v=rd(ops[1],sz,'x17'); out+=p; c=cond(m[4:],kind)
             out.append('csel %s, %s, %s, %s'%(d0,v,d0,c if c!='al' else 'al'))
@@ -298,9 +324,9 @@ def translate_code(code,base):
             if ops[0].type==X86_OP_MEM: out+=wr(ops[0],sz,res)
         elif m in('mul','imul') and len(ops)==1 and sz in(4,8):
             pb,b_=rd(ops[0],sz,'x21'); out+=pb
-            if sz==8: out+=['mov x17, x0','%s x2, x17, %s'%('umulh' if m=='mul' else 'smulh',b_),'mul x0, x17, %s'%b_]
-            else: out+=['%s x17, w0, %s'%('umull' if m=='mul' else 'smull',b_),'mov w0, w17','lsr x2, x17, #32']
-            kind=None
+            if sz==8: out+=['mov x17, x0','%s x2, x17, %s'%('umulh' if m=='mul' else 'smulh',b_),'mul x0, x17, %s'%b_]+(['cmp x2, #0'] if m=='mul' else ['cmp x2, x0, asr #63'])
+            else: out+=['%s x17, w0, %s'%('umull' if m=='mul' else 'smull',b_),'mov w0, w17','lsr x2, x17, #32']+(['cmp x2, #0'] if m=='mul' else ['cmp x17, w0, sxtw'])
+            kind='ovf'
         elif m in('div','idiv') and len(ops)==1 and sz in(4,8):
             pb,b_=rd(ops[0],sz,'x21'); out+=pb
             sg=(m=='idiv')
@@ -339,6 +365,31 @@ def translate_code(code,base):
         elif m=='mov' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_REG and 'cr' in md.reg_name(ops[1].reg): 
             if md.reg_name(ops[1].reg)!='cr8': raise Unsup('cr other')
             rl='R%x'%i.address; out+=['adr x16, %s'%rl,'str x16, [x4, #-8]!','b rt_read_cr8',rl+':']; out.append('mov %s, x0'%reg(md.reg_name(ops[0].reg),8)) if reg(md.reg_name(ops[0].reg),8)!='x0' else None
+        elif m=='mov' and len(ops)==2 and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM and ops[1].mem.segment==X86_REG_GS and ops[1].mem.disp==0x188 and not ops[1].mem.base and not ops[1].mem.index and sz==8:
+            rl='R%x'%i.address; out+=['adr x16, %s'%rl,'str x16, [x4, #-8]!','b rt_get_thread',rl+':']
+            dr=reg(md.reg_name(ops[0].reg),8)
+            if dr!='x0': out.append('mov %s, x0'%dr)
+        elif m=='int' and ops[0].imm==0x29: out+=['mov x0, x1','brk #0xf003']
+        elif m in('rol','ror') and sz in(1,2) and ops[1].type==X86_OP_IMM and ops[0].type==X86_OP_REG:
+            dd=R64[full(md.reg_name(ops[0].reg))]; w=8*sz; n=ops[1].imm%w
+            if n==0: raise Unsup('rot0')
+            n2=n if m=='rol' else (w-n)%w
+            out+=['ubfx w17, w%d, #0, #%d'%(dd,w),'lsl w21, w17, #%d'%n2,'orr w17, w21, w17, lsr #%d'%(w-n2),'bfi x%d, x17, #0, #%d'%(dd,w)]; kind=None
+        elif m.startswith('cmov') and sz==2 and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM:
+            c=cond(m[4:],kind); dd=R64[full(md.reg_name(ops[0].reg))]
+            out+=addr(ops[1])+['ldrh w17, [x16]','csel w17, w17, w%d, %s'%(dd,c),'bfi x%d, x17, #0, #16'%dd]
+        elif m=='movabs' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM and not ops[1].mem.base and not ops[1].mem.index and ops[1].size==8:
+            out+=movimm('x16',ops[1].mem.disp,8)+['ldr %s, [x16]'%reg(md.reg_name(ops[0].reg),8)]
+        elif m=='movlhps' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_REG:
+            out.append('ins v%d.d[1], v%d.d[0]'%(ops[0].reg-X86_REG_XMM0,ops[1].reg-X86_REG_XMM0))
+        elif m=='pxor' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM:
+            out+=addr(ops[1])+['ldr q31, [x16]','eor v%d.16b, v%d.16b, v31.16b'%(ops[0].reg-X86_REG_XMM0,ops[0].reg-X86_REG_XMM0)]
+        elif m=='movq' and ops[0].type==X86_OP_MEM and ops[1].type==X86_OP_REG: out+=addr(ops[0])+['str d%d, [x16]'%(ops[1].reg-X86_REG_XMM0)]
+        elif m=='movq' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM: out+=addr(ops[1])+['ldr d%d, [x16]'%(ops[0].reg-X86_REG_XMM0)]
+        elif m=='movd' and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_MEM: out+=addr(ops[1])+['ldr s%d, [x16]'%(ops[0].reg-X86_REG_XMM0)]
+        elif m=='movd' and ops[0].type==X86_OP_MEM and ops[1].type==X86_OP_REG: out+=addr(ops[0])+['str s%d, [x16]'%(ops[1].reg-X86_REG_XMM0)]
+        elif m=='pshufd' and ops[2].imm==0 and ops[0].type==X86_OP_REG and ops[1].type==X86_OP_REG: out.append('dup v%d.4s, v%d.s[0]'%(ops[0].reg-X86_REG_XMM0,ops[1].reg-X86_REG_XMM0))
+        elif m.startswith('prefetch'): pass
         elif m=='lfence': out.append('dsb ld')
         elif m in('inc','dec','neg','not') and sz in(1,2,4,8):
             pa,a_=rd(ops[0],sz,'x17'); out+=pa

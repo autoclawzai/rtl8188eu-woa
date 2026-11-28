@@ -14,6 +14,9 @@ Input (NOT in repo, vendor binary): `rtwlanu.sys` placed next to the scripts.
 
 Run: `python3 xlat.py && clang -target aarch64-linux-gnu -c poc.s -o poc.o && python3 difftest.py`
 
-Status: P2 done (99.3% functions translate, jump tables, atomics, SSE scalar; fuzz 25k+ runs 0 mismatches). P3 core done (thunks+entry stubs tested). Next: wire data relocations -> entry stubs, imports list, ARM64 PE builder (P4).
+Status: P2-P4 done in PoC form. 11477/11531 functions translate; build.py produces a linkable ARM64 PE (lld-link, imports/relocs/load-config/security cookie ok). emu_trace.py runs DriverEntry of the original x64 .sys and the translated ARM64 .sys against identical mocks: 21/21 import calls and return value identical. Next: P5 hardware load on the Pi (needs INF + test signing).
 Roadmap: P2 full instruction coverage, P3 ABI thunks (imports, WDF table, callbacks), P4 ARM64 PE builder + SEH,
 P5 hardware load on Pi, P6 hardening/CI, P7 second driver.
+
+- `build.py` / `make.sh`  translate everything, emit data sections + relocations as symbols, import libs, load config; link with lld-link
+- `emu_trace.py` differential DriverEntry run (x64 vs ARM64) in Unicorn

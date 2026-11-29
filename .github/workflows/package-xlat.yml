@@ -2,6 +2,11 @@ name: package-xlat
 # Signs the statically translated ARM64 driver (input: release asset rtwlanu_arm64.sys on tag xlat-input).
 on:
   workflow_dispatch:
+    inputs:
+      src:
+        description: 'repo path of a .sys to package instead of the release asset (loader tests)'
+        required: false
+        default: ''
 jobs:
   package:
     runs-on: windows-2022
@@ -15,8 +20,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
-          gh release download xlat-input --pattern rtwlanu_arm64.sys --dir pkg --repo $env:GITHUB_REPOSITORY
-          Rename-Item pkg\rtwlanu_arm64.sys rtwlanu.sys
+          if ('${{ inputs.src }}' -ne '') { Copy-Item '${{ inputs.src }}' pkg\rtwlanu.sys }
+          else {
+            gh release download xlat-input --pattern rtwlanu_arm64.sys --dir pkg --repo $env:GITHUB_REPOSITORY
+            Rename-Item pkg\rtwlanu_arm64.sys rtwlanu.sys
+          }
           Copy-Item tools\xlat\pkg\rtwlanu.inf pkg\
       - name: Stamp, catalog, test-sign
         shell: pwsh

@@ -7,6 +7,10 @@ on:
         description: 'repo path of a .sys to package instead of the release asset (loader tests)'
         required: false
         default: ''
+      patch_entry:
+        description: 'loader test: point entry at a mov w0,0;ret stub in .text padding (true/false)'
+        required: false
+        default: 'false'
 jobs:
   package:
     runs-on: windows-2022
@@ -26,6 +30,16 @@ jobs:
             Rename-Item pkg\rtwlanu_arm64.sys rtwlanu.sys
           }
           Copy-Item tools\xlat\pkg\rtwlanu.inf pkg\
+      - name: Optional entry patch (loader test)
+        if: ${{ inputs.patch_entry == 'true' }}
+        shell: pwsh
+        run: |
+          $f = Join-Path $PWD 'pkg\rtwlanu.sys'; $b = [IO.File]::ReadAllBytes($f)
+          $pe = [BitConverter]::ToInt32($b,0x3C); $ep = 0xBA9140
+          for ($i=0; $i -lt 8; $i++) { if ($b[$ep+$i] -ne 0) { throw 'padding not empty' } }
+          [BitConverter]::GetBytes([uint32]$ep).CopyTo($b,$pe+40)
+          ([byte[]](0x00,0x00,0x80,0x52,0xC0,0x03,0x5F,0xD6)).CopyTo($b,$ep)
+          [IO.File]::WriteAllBytes($f,$b)
       - name: Stamp, catalog, test-sign
         shell: pwsh
         run: |

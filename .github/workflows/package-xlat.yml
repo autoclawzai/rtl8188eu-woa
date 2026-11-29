@@ -26,8 +26,8 @@ jobs:
           New-Item -ItemType Directory -Force pkg | Out-Null
           if ('${{ inputs.src }}' -ne '') { Copy-Item '${{ inputs.src }}' pkg\rtwlanu.sys }
           else {
-            gh release download xlat-input --pattern rtwlanu_arm64.sys --dir pkg --repo $env:GITHUB_REPOSITORY
-            Rename-Item pkg\rtwlanu_arm64.sys rtwlanu.sys
+            gh release download xlat-input --pattern 'rtwlanu_arm64*.sys' --dir pkg --repo $env:GITHUB_REPOSITORY
+            Rename-Item (Get-ChildItem pkg\rtwlanu_arm64*.sys | Select-Object -First 1).FullName rtwlanu.sys
           }
           Copy-Item tools\xlat\pkg\rtwlanu.inf pkg\
       - name: Optional entry patch (loader test)

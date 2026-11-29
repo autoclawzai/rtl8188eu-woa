@@ -24,7 +24,7 @@ jobs:
           $pkg = Join-Path $PWD "pkg"; $inf = Join-Path $pkg "rtwlanu.inf"
           $bin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory | Where-Object { $_.Name -like '10.*' } | Sort-Object Name -Descending | Select-Object -First 1
           $stamp = @("x86","x64") | ForEach-Object { Join-Path $bin.FullName "$_\stampinf.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
-          & $stamp -f $inf -d "*" -a arm64 -v "*" -k 1.33
+          & $stamp -f $inf -d "11/01/2026" -a arm64 -v "1.0.0.0" -k 1.33
           (Get-Content $inf -Raw).Replace('$KMDFVERSION$','1.33') | Set-Content $inf -Encoding ASCII
           $i2c = @("x86","x64") | ForEach-Object { Join-Path $bin.FullName "$_\Inf2Cat.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
           $ok = $false

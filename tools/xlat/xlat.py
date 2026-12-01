@@ -192,7 +192,7 @@ def translate_code(code,base):
             out+=addr(ops[0])
             out.append('dmb ish')
             if m in('add','sub','and','or','xor','inc','dec'):
-                if m in('inc','dec'): out+=movimm(T+'18',1,sz)
+                if m in('inc','dec'): out+=movimm(T+'25',1,sz)
                 else:
                     p,b_=rd(ops[1],sz,'x21'); out+=p
                     if b_!=T+'21': out.append('mov %s21, %s'%(T,b_))
@@ -347,7 +347,7 @@ def translate_code(code,base):
             T='x' if sz==8 else 'w'
             pa,a_=rd(ops[0],sz,'x17'); out+=pa
             res=a_ if ops[0].type==X86_OP_REG else T+'17'
-            if ops[1].type==X86_OP_IMM: n=ops[1].imm&(63 if sz==8 else 31); out+=movimm(T+'18',1<<n,sz); out.append('ubfx %s19, %s, #%d, #1'%(T,a_,n))
+            if ops[1].type==X86_OP_IMM: n=ops[1].imm&(63 if sz==8 else 31); out+=movimm(T+'25',1<<n,sz); out.append('ubfx %s19, %s, #%d, #1'%(T,a_,n))
             else:
                 nr=reg(md.reg_name(ops[1].reg),sz); out+=['mov %s21, #1'%T,'lsl %s21, %s21, %s'%(T,T,nr),'lsr %s19, %s, %s'%(T,a_,nr),'and %s19, %s19, #1'%(T,T)]
             out.append('cmp %s19, #1'%T)

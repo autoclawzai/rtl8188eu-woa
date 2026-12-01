@@ -10,8 +10,7 @@ thunk_common:
     mov x22, sp
     mov x23, x4
     ldr x24, [x4]
-    sub x16, x4, #0x400
-    and x16, x16, #~0xf
+    sub x16, sp, #0x400
     mov sp, x16
     stp x3, x5, [sp, #0]
     stp x6, x7, [sp, #16]
@@ -76,7 +75,27 @@ ent_{n}:
     stp x23, x24, [sp, #48]
     stp x25, x26, [sp, #64]
     stp x27, x28, [sp, #80]
-    sub x17, sp, #0x108
+    sub sp, sp, #64
+    stp x0, x1, [sp, #0]
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    mov x0, #512
+    mov x1, #0x6000
+    movz x2, #0x7347
+    movk x2, #0x4b74, lsl #16
+    adrp x16, __imp_ExAllocatePoolWithTag
+    ldr x16, [x16, :lo12:__imp_ExAllocatePoolWithTag]
+    blr x16
+    mov x28, x0
+    ldp x0, x1, [sp, #0]
+    ldp x2, x3, [sp, #16]
+    ldp x4, x5, [sp, #32]
+    ldp x6, x7, [sp, #48]
+    add sp, sp, #64
+    cbz x28, entfail_{n}
+    mov x17, #0x5e00
+    add x17, x28, x17
     stp x4, x5, [x17, #0x28]
     stp x6, x7, [x17, #0x38]
     ldp x19, x20, [sp, #96]
@@ -96,6 +115,19 @@ ent_{n}:
     mov x4, x17
     b {n}
 ent_ret_{n}:
+    mov x19, x0
+    mov x0, x28
+    movz x1, #0x7347
+    movk x1, #0x4b74, lsl #16
+    adrp x16, __imp_ExFreePoolWithTag
+    ldr x16, [x16, :lo12:__imp_ExFreePoolWithTag]
+    blr x16
+    mov x0, x19
+    b entdone_{n}
+entfail_{n}:
+    movz w0, #0x009a
+    movk w0, #0xc000, lsl #16
+entdone_{n}:
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
     ldp x23, x24, [sp, #48]

@@ -122,7 +122,7 @@ und=sorted(x for x in refd if x not in defined)
 print('undefined symbols -> trap stubs:',len(und),und[:8],flush=True)
 with open(f'{OUT}/drv.s','a') as f:
     f.write('.text\n'); 
-    for u in und: f.write('%s:\n    brk #0xf000\n'%u)
+    for u in und: f.write(('%s:\n    mov x0, #0\n    ldr x16, [x4], #8\n    br x16\n' if u.startswith('F') else '%s:\n    brk #0xf000\n')%u)
 print('wrote',os.path.getsize(f'{OUT}/drv.s')//1024//1024,'MB asm',flush=True)
 open(f'{OUT}/drv.s','a').write('\n.globl ent_F%x\n'%EP)
 open(f'{OUT}/libs.txt','w').write(' '.join(libs)); open(f'{OUT}/ep.txt','w').write('ent_F%x'%EP)

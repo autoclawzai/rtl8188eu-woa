@@ -327,6 +327,12 @@ def translate_code(code,base):
             if sz==8: out+=['mov x17, x0','%s x2, x17, %s'%('umulh' if m=='mul' else 'smulh',b_),'mul x0, x17, %s'%b_]+(['cmp x2, #0'] if m=='mul' else ['cmp x2, x0, asr #63'])
             else: out+=['%s x17, w0, %s'%('umull' if m=='mul' else 'smull',b_),'mov w0, w17','lsr x2, x17, #32']+(['cmp x2, #0'] if m=='mul' else ['cmp x17, w0, sxtw'])
             kind='ovf'
+        elif m in('div','idiv') and len(ops)==1 and sz==2 and ops[0].type==X86_OP_REG:
+            rn=md.reg_name(ops[0].reg); rn=(rn[:-1]+'d') if rn.startswith('r') else 'e'+rn; b_=reg(rn,4); sg=(m=='idiv')
+            ex='sxth' if sg else 'uxth'
+            out+=['ubfx w16, w0, #0, #16','ubfx w19, w2, #0, #16','orr w17, w16, w19, lsl #16','%s w21, %s'%(ex,b_)]
+            out+=['%s w16, w17, w21'%('sdiv' if sg else 'udiv'),'msub w19, w16, w21, w17','bfi w0, w16, #0, #16','bfi w2, w19, #0, #16']
+            kind=None
         elif m in('div','idiv') and len(ops)==1 and sz in(4,8):
             pb,b_=rd(ops[0],sz,'x21'); out+=pb
             sg=(m=='idiv')
